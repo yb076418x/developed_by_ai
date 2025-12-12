@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>英文单词识别助手（兼容电脑+手机）</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tesseract.js（OCR识别） -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.2/dist/tesseract.min.js"></script>
+    <!-- 图标库 -->
+    <link href="https://cdn.jsdelivr.net/npm/remixicon@4.5.0/fonts/remixicon.css" rel="stylesheet">
+    <style>
+        /* 自定义动画 */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .word-card {
+            animation: fadeIn 0.3s ease forwards;
+        }
+        /* 加载动画 */
+        .loader {
+            border-top-color: #3b82f6;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <!-- 顶部导航 -->
+    <header class="bg-blue-600 text-white py-4 px-6 shadow-lg">
+        <div class="flex items-center justify-between">
+            <h1 class="text-xl font-bold">英文单词识别助手</h1>
+            <i class="ri-book-mark-line text-xl"></i>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-6 max-w-md">
+        <!-- 图片上传/拍照区域 -->
+        <section class="bg-white rounded-xl shadow-md p-5 mb-6">
+            <h2 class="text-lg font-semibold text-gray-800 mb-4 flex items-center">
+                <i class="ri-image-line mr-2 text-blue-500"></i>上传/拍摄图片
+            </h2>
+            
+            <!-- 图片预览 -->
+            <div id="imagePreview" class="mb-4 h-48 border-2 border-dashed border-gray-300 rounded-lg flex items-center justify-center bg-gray-50">
+                <div class="text-center text-gray-400">
+                    <i class="ri-camera-line text-4xl mb-2"></i>
+                    <p class="text-sm">点击下方按钮上传或拍照</p>
+                </div>
+            </div>
+            
+            <!-- 操作按钮 -->
+            <div class="flex gap-3">
+                <label class="flex-1 bg-blue-500 hover:bg-blue-600 text-white py-3 px-4 rounded-lg text-center font-medium transition-colors cursor-pointer flex items-center justify-center">
+                    <i class="ri-upload-line mr-2"></i>选择图片
+                    <input type="file" accept="image/*" id="imageUpload" class="hidden">
+                </label>
+                <!-- 电脑端隐藏“拍摄照片”（无摄像头适配意义） -->
+                <label class="flex-1 bg-green-500 hover:bg-green-600 text-white py-3 px-4 rounded-lg text-center font-medium transition-colors cursor-pointer flex items-center justify-center md:hidden">
+                    <i class="ri-camera-fill mr-2"></i>拍摄照片
+                    <input type="file" accept="image/*" capture="environment" id="cameraCapture" class="hidden">
+                </label>
+            </div>
+            
+            <!-- 识别按钮 -->
+            <button id="recognizeBtn" class="w-full mt-4 bg-purple-600 hover:bg-purple-700 text-white py-3 px-4 rounded-lg font-medium transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed flex items-center justify-center">
+                <i class="ri-scan-line mr-2"></i>开始识别
+            </button>
+        </section>
+
+        <!-- 加载状态 -->
+        <div id="loading" class="hidden mb-6 bg-white rounded-xl shadow-md p-5 flex items-center justify-center">
+            <div class="loader w-8 h-8 border-4 border-gray-200 rounded-full mr-3"></div>
+            <p class="text-gray-700">正在识别图片中的文字...</p>
+        </div>
+
+        <!-- 单词列表区域 -->
+        <section id="wordListSection" class="hidden mb-6">
+            <h2 class="text-lg font-semibold text-gray-800 mb-4 flex items-center">
+                <i class="ri-word-line mr-2 text-blue-500"></i>筛选后的单词
+            </h2>
+            <div id="wordList" class="space-y-3"></div>
+        </section>
+
+        <!-- 空状态提示 -->
+        <div id="emptyState" class="hidden bg-white rounded-xl shadow-md p-5 text-center">
+            <i class="ri-information-line text-4xl text-gray-400 mb-3"></i>
+            <p class="text-gray-600">未识别到有效单词，请尝试上传包含英文的图片</p>
+        </div>
+        
+        <!-- 兼容性提示 -->
+        <div id="compatTip" class="hidden bg-yellow-50 rounded-xl shadow-md p-3 text-center text-yellow-700 text-sm mb-6">
+            <i class="ri-alert-line mr-1"></i>当前浏览器不支持发音功能，请更换Chrome/Edge浏览器
+        </div>
+    </main>
+
+    <script>
+        // 常用简单词汇列表
+        const simpleWords = new Set([
+            'a', 'an', 'the', 'is', 'are', 'am', 'was', 'were', 'be', 'been', 'being',
+            'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'him', 'her', 'us', 'them',
+            'my', 'your', 'his', 'her', 'its', 'our', 'their', 'this', 'that', 'these', 'those',
+            'in', 'on', 'at', 'by', 'for', 'with', 'about', 'against', 'between', 'into',
+            'through', 'during', 'before', 'after', 'above', 'below', 'to', 'from', 'up', 'down',
+            'out', 'off', 'over', 'under', 'again', 'further', 'then', 'once', 'here', 'there',
+            'when', 'where', 'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more',
+            'most', 'other', 'some', 'such', 'no', 'nor', 'not', 'only', 'own', 'same',
+            'so', 'than', 'too', 'very', 's', 't', 'm', 'd', 'll', 're', 've'
+        ]);
+
+        // DOM元素
+        const imageUpload = document.getElementById('imageUpload');
+        const cameraCapture = document.getElementById('cameraCapture');
+        const imagePreview = document.getElementById('imagePreview');
+        const recognizeBtn = document.getElementById('recognizeBtn');
+        const loading = document.getElementById('loading');
+        const wordListSection = document.getElementById('wordListSection');
+        const wordList = document.getElementById('wordList');
+        const emptyState = document.getElementById('emptyState');
+        const compatTip = document.getElementById('compatTip');
+        let selectedImage = null;
+        let tesseractWorker = null; // 全局worker，避免重复创建
+
+        // 检测发音兼容性
+        if (!('speechSynthesis' in window)) {
+            compatTip.classList.remove('hidden');
+        }
+
+        // 图片预览处理
+        function handleImageSelection(file) {
+            if (!file) return;
+            if (!file.type.startsWith('image/')) {
+                alert('请选择有效的图片文件');
+                return;
+            }
+            selectedImage = file;
+            recognizeBtn.disabled = false;
+            // 显示预览图
+            const reader = new FileReader();
+            reader.onload = e => {
+                imagePreview.innerHTML = `<img src="${e.target.result}" class="w-full h-full object-contain rounded-lg" alt="预览图">`;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // 绑定图片选择事件
+        imageUpload.addEventListener('change', e => handleImageSelection(e.target.files[0]));
+        if (cameraCapture) { // 手机端才绑定拍照事件
+            cameraCapture.addEventListener('change', e => handleImageSelection(e.target.files[0]));
+        }
+
+        // OCR识别核心逻辑（修复崩溃问题）
+        recognizeBtn.addEventListener('click', async () => {
+            if (!selectedImage) return;
+
+            // 重置状态
+            loading.classList.remove('hidden');
+            wordListSection.classList.add('hidden');
+            emptyState.classList.add('hidden');
+            wordList.innerHTML = '';
+
+            try {
+                // 初始化Tesseract Worker（单例模式，避免重复创建）
+                if (!tesseractWorker) {
+                    tesseractWorker = await Tesseract.createWorker('eng', 1, {
+                        logger: m => console.log('OCR进度:', m),
+                        cachePath: './tesseract-cache' // 缓存语言包，避免重复下载
+                    });
+                }
+                
+                // 识别图片
+                const { data: { text } } = await tesseractWorker.recognize(selectedImage);
+                console.log('原始识别文本:', text); // 调试用
+                
+                // 处理识别结果
+                const processedWords = processText(text);
+                
+                // 显示结果
+                if (processedWords.length > 0) {
+                    renderWordList(processedWords);
+                    wordListSection.classList.remove('hidden');
+                } else {
+                    emptyState.classList.remove('hidden');
+                }
+            } catch (error) {
+                console.error('识别失败:', error);
+                alert(`识别出错：${error.message}\n请检查图片或刷新页面重试`);
+                emptyState.classList.remove('hidden');
+            } finally {
+                loading.classList.add('hidden');
+                // 不主动终止worker，避免重复初始化导致崩溃
+                // await tesseractWorker?.terminate(); 
+            }
+        });
+
+        // 文本处理：拆分、过滤、去重
+        function processText(text) {
+            if (!text) return [];
+            // 移除标点/特殊字符，转为小写，拆分单词
+            const cleanText = text.replace(/[^\w\s]/g, '').toLowerCase();
+            const words = cleanText.split(/\s+/).filter(word => word.trim());
+            // 过滤简单词、去重、保留纯英文单词
+            const uniqueWords = [...new Set(words)];
+            return uniqueWords.filter(word => 
+                word.length > 1 && !simpleWords.has(word) && /^[a-zA-Z]+$/.test(word)
+            );
+        }
+
+        // 渲染单词列表
+        function renderWordList(words) {
+            words.forEach((word, index) => {
+                setTimeout(() => {
+                    const card = document.createElement('div');
+                    card.className = 'word-card bg-white rounded-lg shadow-sm p-3 border-l-4 border-blue-500 opacity-0';
+                    card.innerHTML = `
+                        <div class="flex justify-between items-center">
+                            <span class="text-lg font-medium text-gray-800">${word}</span>
+                            <button class="pronounce-btn bg-blue-50 hover:bg-blue-100 p-2 rounded-full transition-colors" data-word="${word}">
+                                <i class="ri-volume-up-line text-blue-500"></i>
+                            </button>
+                        </div>
+                        <div class="translation mt-2 text-gray-600 text-sm hidden" id="trans-${word}"></div>
+                    `;
+                    wordList.appendChild(card);
+                    // 绑定发音按钮
+                    card.querySelector('.pronounce-btn').addEventListener('click', () => handlePronounce(word));
+                }, index * 100);
+            });
+        }
+
+        // 单词发音+翻译（修复跨域/崩溃问题）
+        async function handlePronounce(word) {
+            const translationEl = document.getElementById(`trans-${word}`);
+            translationEl.textContent = '翻译中...';
+            translationEl.classList.remove('hidden');
+
+            // 1. 发音（兼容处理）
+            if ('speechSynthesis' in window) {
+                const utterance = new SpeechSynthesisUtterance(word);
+                utterance.lang = 'en-US';
+                utterance.rate = 0.9; // 语速放缓，更易听
+                speechSynthesis.speak(utterance);
+            }
+
+            // 2. 翻译（替换为无跨域的接口，避免崩溃）
+            try {
+                // 改用免费翻译接口（替代Google，避免跨域）
+                const response = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en|zh-CN`);
+                const data = await response.json();
+                const translation = data.responseData.translatedText || '暂无翻译';
+                translationEl.textContent = `释义：${translation}`;
+            } catch (error) {
+                console.error('翻译失败:', error);
+                translationEl.textContent = '释义：翻译失败（请检查网络）';
+            }
+        }
+
+        // 页面关闭前清理worker，避免内存泄漏
+        window.addEventListener('beforeunload', async () => {
+            if (tesseractWorker) {
+                await tesseractWorker.terminate();
+                tesseractWorker = null;
+            }
+        });
+    </script>
+</body>
+</html>
