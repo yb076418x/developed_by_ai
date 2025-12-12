@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>英文单词识别助手（兼容电脑+手机）</title>
+    <title>英文单词识别助手（最终版）</title>
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Tesseract.js（OCR识别） -->
@@ -27,6 +27,14 @@
         @keyframes spin {
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
+        }
+        /* 提示语动画 */
+        @keyframes toastShow {
+            from { bottom: -50px; opacity: 0; }
+            to { bottom: 20px; opacity: 1; }
+        }
+        .toast {
+            animation: toastShow 0.3s ease forwards;
         }
     </style>
 </head>
@@ -60,10 +68,10 @@
                     <i class="ri-upload-line mr-2"></i>选择图片
                     <input type="file" accept="image/*" id="imageUpload" class="hidden">
                 </label>
-                <!-- 电脑端隐藏“拍摄照片”（无摄像头适配意义） -->
-                <label class="flex-1 bg-green-500 hover:bg-green-600 text-white py-3 px-4 rounded-lg text-center font-medium transition-colors cursor-pointer flex items-center justify-center md:hidden">
+                <!-- 仅移动端显示拍摄按钮，修复iOS拍摄bug -->
+                <label class="flex-1 bg-green-500 hover:bg-green-600 text-white py-3 px-4 rounded-lg text-center font-medium transition-colors cursor-pointer flex items-center justify-center md:hidden" id="cameraLabel">
                     <i class="ri-camera-fill mr-2"></i>拍摄照片
-                    <input type="file" accept="image/*" capture="environment" id="cameraCapture" class="hidden">
+                    <input type="file" accept="image/*" capture="camera" id="cameraCapture" class="hidden">
                 </label>
             </div>
             
@@ -85,6 +93,10 @@
                 <i class="ri-word-line mr-2 text-blue-500"></i>筛选后的单词
             </h2>
             <div id="wordList" class="space-y-3"></div>
+            <!-- 新增重置按钮 -->
+            <button id="resetBtn" class="w-full mt-5 bg-emerald-600 hover:bg-emerald-700 text-white py-3 px-4 rounded-lg font-medium transition-colors flex items-center justify-center">
+                <i class="ri-refresh-line mr-2"></i>我已经学会了，重新开始
+            </button>
         </section>
 
         <!-- 空状态提示 -->
@@ -95,7 +107,12 @@
         
         <!-- 兼容性提示 -->
         <div id="compatTip" class="hidden bg-yellow-50 rounded-xl shadow-md p-3 text-center text-yellow-700 text-sm mb-6">
-            <i class="ri-alert-line mr-1"></i>当前浏览器不支持发音功能，请更换Chrome/Edge浏览器
+            <i class="ri-alert-line mr-1"></i>当前浏览器不支持发音功能，请更换Chrome/Edge/Safari浏览器
+        </div>
+
+        <!-- 鼓励语提示框（固定在底部） -->
+        <div id="toast" class="fixed bottom-20 left-1/2 transform -translate-x-1/2 bg-green-600 text-white py-3 px-6 rounded-lg shadow-lg opacity-0 toast hidden">
+            你真厉害，这么难都学会了！🎉
         </div>
     </main>
 
@@ -116,6 +133,7 @@
         // DOM元素
         const imageUpload = document.getElementById('imageUpload');
         const cameraCapture = document.getElementById('cameraCapture');
+        const cameraLabel = document.getElementById('cameraLabel');
         const imagePreview = document.getElementById('imagePreview');
         const recognizeBtn = document.getElementById('recognizeBtn');
         const loading = document.getElementById('loading');
@@ -123,12 +141,23 @@
         const wordList = document.getElementById('wordList');
         const emptyState = document.getElementById('emptyState');
         const compatTip = document.getElementById('compatTip');
+        const resetBtn = document.getElementById('resetBtn');
+        const toast = document.getElementById('toast');
         let selectedImage = null;
-        let tesseractWorker = null; // 全局worker，避免重复创建
+        let tesseractWorker = null;
+
+        // 初始化状态：禁用识别按钮
+        recognizeBtn.disabled = true;
 
         // 检测发音兼容性
         if (!('speechSynthesis' in window)) {
             compatTip.classList.remove('hidden');
+        }
+
+        // 修复：电脑端隐藏拍摄按钮（避免无效显示）
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+        if (!isMobile) {
+            if (cameraLabel) cameraLabel.style.display = 'none';
         }
 
         // 图片预览处理
@@ -150,11 +179,11 @@
 
         // 绑定图片选择事件
         imageUpload.addEventListener('change', e => handleImageSelection(e.target.files[0]));
-        if (cameraCapture) { // 手机端才绑定拍照事件
+        if (cameraCapture) {
             cameraCapture.addEventListener('change', e => handleImageSelection(e.target.files[0]));
         }
 
-        // OCR识别核心逻辑（修复崩溃问题）
+        // OCR识别核心逻辑
         recognizeBtn.addEventListener('click', async () => {
             if (!selectedImage) return;
 
@@ -165,17 +194,17 @@
             wordList.innerHTML = '';
 
             try {
-                // 初始化Tesseract Worker（单例模式，避免重复创建）
+                // 初始化Tesseract Worker（单例模式）
                 if (!tesseractWorker) {
                     tesseractWorker = await Tesseract.createWorker('eng', 1, {
                         logger: m => console.log('OCR进度:', m),
-                        cachePath: './tesseract-cache' // 缓存语言包，避免重复下载
+                        cachePath: './tesseract-cache'
                     });
                 }
                 
                 // 识别图片
                 const { data: { text } } = await tesseractWorker.recognize(selectedImage);
-                console.log('原始识别文本:', text); // 调试用
+                console.log('原始识别文本:', text);
                 
                 // 处理识别结果
                 const processedWords = processText(text);
@@ -193,8 +222,6 @@
                 emptyState.classList.remove('hidden');
             } finally {
                 loading.classList.add('hidden');
-                // 不主动终止worker，避免重复初始化导致崩溃
-                // await tesseractWorker?.terminate(); 
             }
         });
 
@@ -213,6 +240,8 @@
 
         // 渲染单词列表
         function renderWordList(words) {
+            wordList.innerHTML = '';
+            
             words.forEach((word, index) => {
                 setTimeout(() => {
                     const card = document.createElement('div');
@@ -233,7 +262,7 @@
             });
         }
 
-        // 单词发音+翻译（修复跨域/崩溃问题）
+        // 单词发音+翻译
         async function handlePronounce(word) {
             const translationEl = document.getElementById(`trans-${word}`);
             translationEl.textContent = '翻译中...';
@@ -243,13 +272,12 @@
             if ('speechSynthesis' in window) {
                 const utterance = new SpeechSynthesisUtterance(word);
                 utterance.lang = 'en-US';
-                utterance.rate = 0.9; // 语速放缓，更易听
+                utterance.rate = 0.9; // 语速放缓
                 speechSynthesis.speak(utterance);
             }
 
-            // 2. 翻译（替换为无跨域的接口，避免崩溃）
+            // 2. 翻译（无跨域接口）
             try {
-                // 改用免费翻译接口（替代Google，避免跨域）
                 const response = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en|zh-CN`);
                 const data = await response.json();
                 const translation = data.responseData.translatedText || '暂无翻译';
@@ -260,7 +288,35 @@
             }
         }
 
-        // 页面关闭前清理worker，避免内存泄漏
+        // 新增：重置功能（核心）
+        resetBtn.addEventListener('click', () => {
+            // 1. 显示鼓励语提示
+            toast.classList.remove('hidden');
+            setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 2000); // 2秒后隐藏提示
+
+            // 2. 重置所有状态
+            selectedImage = null;
+            recognizeBtn.disabled = true; // 禁用识别按钮
+            // 清空图片预览
+            imagePreview.innerHTML = `
+                <div class="text-center text-gray-400">
+                    <i class="ri-camera-line text-4xl mb-2"></i>
+                    <p class="text-sm">点击下方按钮上传或拍照</p>
+                </div>
+            `;
+            // 隐藏相关区域
+            wordListSection.classList.add('hidden');
+            emptyState.classList.add('hidden');
+            // 清空单词列表
+            wordList.innerHTML = '';
+            // 重置input文件选择
+            imageUpload.value = '';
+            if (cameraCapture) cameraCapture.value = '';
+        });
+
+        // 页面关闭前清理worker
         window.addEventListener('beforeunload', async () => {
             if (tesseractWorker) {
                 await tesseractWorker.terminate();
